@@ -1,3 +1,4 @@
+
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -37,20 +38,31 @@ export const AdminDashboard = () => {
   const [receiptOrder, setReceiptOrder] = useState(null);
 
   const metrics = useMemo(() => {
-    const valid = orders.filter((o) => o.laundryStatus !== 'Cancelled');
     const pending = orders.filter(
-      (o) => o.laundryStatus === 'Order Received' || o.laundryStatus === 'Pending'
+      (o) =>
+        o.laundryStatus === 'Order Received' ||
+        o.laundryStatus === 'Pending'
     );
+
     const inProgress = orders.filter((o) =>
       ['Washing', 'Drying', 'Folding'].includes(o.laundryStatus)
     );
-    const ready = orders.filter((o) => o.laundryStatus === 'Ready for Pickup');
-    const completed = orders.filter((o) => o.laundryStatus === 'Completed');
-    const totalRevenue = valid.reduce((s, o) => s + o.totalAmount, 0);
-    const collected = transactions.reduce((s, t) => s + t.amountPaid, 0);
+
+    const ready = orders.filter(
+      (o) => o.laundryStatus === 'Ready for Pickup'
+    );
+
+    const completed = orders.filter(
+      (o) => o.laundryStatus === 'Completed'
+    );
+
+    const collected = transactions.reduce(
+      (sum, t) => sum + Number(t.amountPaid || 0),
+      0
+    );
 
     return {
-      totalRevenue,
+      totalRevenue: collected,
       collected,
       activeCount: pending.length + inProgress.length + ready.length,
       pendingCount: pending.length,
@@ -59,44 +71,113 @@ export const AdminDashboard = () => {
       completedCount: completed.length,
       customerCount: customers.length,
     };
-  }, [orders, customers.length, transactions]);
+  }, [orders, customers, transactions]);
 
+  // Calculate revenue using actual recorded payment transactions.
+  const getPaymentTotal = (startDate, endDate) => {
+    return transactions.reduce((sum, transaction) => {
+      if (!transaction.paymentDate) return sum;
+
+      const paymentDate = new Date(transaction.paymentDate);
+
+      if (Number.isNaN(paymentDate.getTime())) return sum;
+
+      if (paymentDate < startDate || paymentDate >= endDate) {
+        return sum;
+      }
+
+      return sum + Number(transaction.amountPaid || 0);
+    }, 0);
+  };
+
+  // Daily revenue: last 7 days.
   const dailySeries = useMemo(() => {
-    const todayCollected = transactions
-      .filter((t) => new Date(t.paymentDate).toDateString() === new Date().toDateString())
-      .reduce((s, t) => s + t.amountPaid, 0);
-    return [
-      { label: 'Mon', amount: 3420 },
-      { label: 'Tue', amount: 4180 },
-      { label: 'Wed', amount: 3890 },
-      { label: 'Thu', amount: 5120 },
-      { label: 'Fri', amount: 4760 },
-      { label: 'Sat', amount: 6240 },
-      { label: 'Sun', amount: Math.max(2850, todayCollected) },
-    ];
+    const today = new Date();
+
+    return Array.from({ length: 7 }, (_, i) => {
+      const date = new Date(today);
+      date.setHours(0, 0, 0, 0);
+      date.setDate(today.getDate() - (6 - i));
+
+      const nextDate = new Date(date);
+      nextDate.setDate(date.getDate() + 1);
+
+      return {
+        label: date.toLocaleDateString('en-US', {
+          weekday: 'short',
+        }),
+        amount: getPaymentTotal(date, nextDate),
+      };
+    });
   }, [transactions]);
 
-  const weeklySeries = [
-    { label: 'Wk 1', amount: 24800 },
-    { label: 'Wk 2', amount: 28950 },
-    { label: 'Wk 3', amount: 27400 },
-    { label: 'Wk 4', amount: 31200 + metrics.collected },
-  ];
+  // Weekly revenue: current week and previous 3 weeks.
+  const weeklySeries = useMemo(() => {
+    const today = new Date();
+    const currentWeek = new Date(today);
 
-  const monthlySeries = [
-    { label: 'Jun', amount: 98400 },
-    { label: 'Jul', amount: 105200 },
-    { label: 'Aug', amount: 112800 },
-    { label: 'Sep', amount: 109500 },
-    { label: 'Oct', amount: 121400 },
-    { label: 'Nov', amount: 128600 + metrics.collected },
-  ];
+    currentWeek.setHours(0, 0, 0, 0);
+
+    const day = currentWeek.getDay();
+
+    currentWeek.setDate(
+      currentWeek.getDate() - (day === 0 ? 6 : day - 1)
+    );
+
+    return Array.from({ length: 4 }, (_, i) => {
+      const start = new Date(currentWeek);
+
+      start.setDate(start.getDate() - (3 - i) * 7);
+
+      const end = new Date(start);
+      end.setDate(start.getDate() + 7);
+
+      return {
+        label: start.toLocaleDateString('en-US', {
+          month: 'short',
+          day: 'numeric',
+        }),
+        amount: getPaymentTotal(start, end),
+      };
+    });
+  }, [transactions]);
+
+  // Monthly revenue: current month and previous 5 months.
+  const monthlySeries = useMemo(() => {
+    const today = new Date();
+
+    return Array.from({ length: 6 }, (_, i) => {
+      const start = new Date(
+        today.getFullYear(),
+        today.getMonth() - (5 - i),
+        1
+      );
+
+      const end = new Date(
+        start.getFullYear(),
+        start.getMonth() + 1,
+        1
+      );
+
+      return {
+        label: start.toLocaleDateString('en-US', {
+          month: 'short',
+        }),
+        amount: getPaymentTotal(start, end),
+      };
+    });
+  }, [transactions]);
 
   const recentOrders = orders.slice(0, 5);
+
   const queueSchedule = useMemo(
     () =>
       orders
-        .filter((o) => o.laundryStatus !== 'Completed' && o.laundryStatus !== 'Cancelled')
+        .filter(
+          (o) =>
+            o.laundryStatus !== 'Completed' &&
+            o.laundryStatus !== 'Cancelled'
+        )
         .slice(0, 4),
     [orders]
   );
@@ -112,6 +193,7 @@ export const AdminDashboard = () => {
           icon={<CreditCard className="w-5 h-5" />}
           onClick={() => navigate('/admin/payments')}
         />
+
         <StatCard
           label="Active orders"
           value={metrics.activeCount}
@@ -120,6 +202,7 @@ export const AdminDashboard = () => {
           icon={<ClipboardList className="w-5 h-5" />}
           onClick={() => navigate('/admin/orders')}
         />
+
         <StatCard
           label="Ready for pickup"
           value={metrics.readyCount}
@@ -128,6 +211,7 @@ export const AdminDashboard = () => {
           icon={<Sparkles className="w-5 h-5" />}
           onClick={() => navigate('/admin/tracking')}
         />
+
         <StatCard
           label="Total customers"
           value={metrics.customerCount}
@@ -150,9 +234,21 @@ export const AdminDashboard = () => {
           title="Order status"
           totalLabel="Total orders"
           slices={[
-            { label: 'In progress', count: metrics.inProgressCount, color: '#246bfd' },
-            { label: 'Ready / Completed', count: metrics.readyCount + metrics.completedCount, color: '#28b987' },
-            { label: 'Pending', count: metrics.pendingCount, color: '#f6a44c' },
+            {
+              label: 'In progress',
+              count: metrics.inProgressCount,
+              color: '#246bfd',
+            },
+            {
+              label: 'Ready / Completed',
+              count: metrics.readyCount + metrics.completedCount,
+              color: '#28b987',
+            },
+            {
+              label: 'Pending',
+              count: metrics.pendingCount,
+              color: '#f6a44c',
+            },
           ]}
         />
       </section>
@@ -163,6 +259,7 @@ export const AdminDashboard = () => {
             <h2 className="font-display text-[15px] font-bold text-[#13213c]">
               Recent orders
             </h2>
+
             <button
               type="button"
               onClick={() => navigate('/admin/orders')}
@@ -171,6 +268,7 @@ export const AdminDashboard = () => {
               View all <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
+
           <div className="overflow-x-auto">
             <table className="w-full min-w-[600px] border-collapse">
               <thead>
@@ -183,6 +281,7 @@ export const AdminDashboard = () => {
                   <th className="w-10 px-4 py-3" />
                 </tr>
               </thead>
+
               <tbody className="divide-y divide-[#e5eaf2] text-[12.5px]">
                 {recentOrders.map((order) => (
                   <tr
@@ -194,23 +293,31 @@ export const AdminDashboard = () => {
                       <b className="font-display text-[#13213c] block tabular-nums">
                         {order.id}
                       </b>
+
                       <small className="text-[11px] text-[#929bad]">
                         {order.customerName} · {order.weightKg} kg
                       </small>
                     </td>
-                    <td className="px-4 py-3.5 text-[#5d6880]">{order.serviceName}</td>
+
+                    <td className="px-4 py-3.5 text-[#5d6880]">
+                      {order.serviceName}
+                    </td>
+
                     <td className="px-4 py-3.5 text-[#6e7891] tabular-nums whitespace-nowrap">
                       {formatDateOnly(order.dateReceived)}
                     </td>
+
                     <td className="px-4 py-3.5">
                       <OrderStatusBadge
                         status={order.laundryStatus}
                         delayed={isOrderDelayed(order)}
                       />
                     </td>
+
                     <td className="px-4 py-3.5 text-right font-bold text-[#13213c] tabular-nums">
                       {formatPHP(order.totalAmount)}
                     </td>
+
                     <td className="px-4 py-3.5 text-right">
                       <button
                         type="button"
@@ -226,6 +333,17 @@ export const AdminDashboard = () => {
                     </td>
                   </tr>
                 ))}
+
+                {recentOrders.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan="6"
+                      className="px-5 py-8 text-center text-[#929bad]"
+                    >
+                      No orders recorded yet.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -236,6 +354,7 @@ export const AdminDashboard = () => {
             <h2 className="font-display text-[15px] font-bold text-[#13213c]">
               Today&apos;s queue
             </h2>
+
             <button
               type="button"
               onClick={() => navigate('/admin/tracking')}
@@ -244,9 +363,11 @@ export const AdminDashboard = () => {
               Track orders <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
+
           <div className="divide-y divide-[#e5eaf2]">
             {queueSchedule.map((o) => {
               const isReady = o.laundryStatus === 'Ready for Pickup';
+
               return (
                 <button
                   key={o.id}
@@ -263,18 +384,27 @@ export const AdminDashboard = () => {
                   >
                     {formatTimeOnly(o.expectedCompletionDate)}
                   </span>
+
                   <div className="flex-1 min-w-0">
                     <b className="block text-[12.5px] font-bold text-[#13213c] truncate">
                       {o.laundryStatus} · {o.customerName}
                     </b>
+
                     <small className="block text-[11px] text-[#6e7891] truncate">
                       {o.id} · {o.serviceName}
                     </small>
                   </div>
+
                   <ChevronRight className="w-4 h-4 text-[#9aa3b5] shrink-0" />
                 </button>
               );
             })}
+
+            {queueSchedule.length === 0 && (
+              <p className="px-5 py-8 text-center text-[12px] text-[#929bad]">
+                No active orders in the queue.
+              </p>
+            )}
           </div>
         </div>
       </section>
